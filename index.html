@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>救命の街 〜みんなのAED物語〜</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Meiryo', sans-serif;
+        }
+        .animate-pulse {
+            animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: .5; }
+        }
+    </style>
+</head>
+<body>
+    <div id="app"></div>
+
+    <script>
+        // --- ゲームの状態 (State) ---
+        let gameState = {
+            money: 100000,
+            day: 1,
+            lives: 0,
+            scene: 'town',
+            installations: [], // 設置場所のID配列
+            emergency: null,
+            compressions: 0,
+            dialog: null, // 会話中のNPCオブジェクト
+            showIntro: true,
+            introPage: 0,
+            unlocked: ['town', 'station'] // 解放済みエリアID配列
+        };
+
+        // --- データ定義 ---
+        const introStory = [
+            {title: 'ようこそ!', text: 'この街では、あなたがAED管理者として、みんなの命を守る大切な役割を担います。', emoji: '🌟', bgColor: 'from-blue-400 to-purple-400'},
+            {title: 'AEDを設置しよう', text: '駅前、公園、学校など、様々な場所にAEDを設置できます。人通りが多い場所ほど重要です!', emoji: '❤️', bgColor: 'from-red-400 to-pink-400'},
+            {title: '住民と仲良くなろう', text: '個性豊かな住民たちと話したりして友好度を上げましょう!', emoji: '👥', bgColor: 'from-green-400 to-blue-400'},
+            {title: '緊急事態に備えよう', text: 'ときどき住民が倒れる緊急事態が発生!適切な処置とAEDで命を救いましょう。', emoji: '🚨', bgColor: 'from-orange-400 to-red-400'},
+            {title: 'さあ、始めよう!', text: 'あなたの手で、この街を命を守る素敵な街にしてください。みんながあなたを待っています!', emoji: '✨', bgColor: 'from-yellow-400 to-orange-400'}
+        ];
+        
+        const npcs = [
+            {id: 1, name: 'たなか先生', emoji: '🧑', location: 'hospital', talk: 'AEDの使い方を教えるよ'},
+            {id: 2, name: 'さくらちゃん', emoji: '👧', location: 'park', talk: '一緒に走ろう'},
+            {id: 3, name: 'やまだ駅長', emoji: '👴', location: 'station', talk: '安全第一です'},
+            {id: 4, name: 'みきちゃん', emoji: '👩', location: 'mall', talk: 'お買い物楽しいね'},
+            {id: 5, name: 'けんた君', emoji: '👦', location: 'school', talk: 'サッカーしようぜ'},
+            {id: 6, name: 'すずきさん', emoji: '🧓', location: 'park', talk: 'のんびりいこう'},
+            {id: 7, name: 'ゆいちゃん', emoji: '👧', location: 'town', talk: 'お弁当美味しいよ'},
+            {id: 8, name: 'こうじ君', emoji: '👨', location: 'station', talk: '安全第一だ'},
+            {id: 9, name: 'まりこ先生', emoji: '👩', location: 'school', talk: '教育は大切よ'},
+            {id: 10, name: 'ひろし', emoji: '🎸', location: 'mall', talk: '音楽で元気出そう'},
+            {id: 11, name: 'あやめさん', emoji: '📚', location: 'hospital', talk: '本を読もう'},
+            {id: 12, name: 'だいち君', emoji: '⚾', location: 'park', talk: '野球しようぜ'}
+        ];
+
+        const emergencyTypes = [
+            {type: 'cardiac', name: '心停止', needsAED: true, needsCPR: true, symptom: '反応なし呼吸なし', emoji: '💔'},
+            {type: 'choking', name: '窒息', needsAED: false, needsCPR: false, symptom: '喉を押さえて苦しそう', emoji: '😰'},
+            {type: 'faint', name: '失神', needsAED: false, needsCPR: false, symptom: '一時的な意識消失', emoji: '😵'}
+        ];
+
+        const locations = [
+            {id: 'town', name: '町の広場', emoji: '🏘️', cost: 0},
+            {id: 'station', name: '駅前', emoji: '🚉', cost: 0},
+            {id: 'hospital', name: '病院', emoji: '🏥', cost: 50000},
+            {id: 'mall', name: 'モール', emoji: '🏬', cost: 80000},
+            {id: 'park', name: '公園', emoji: '🌳', cost: 30000},
+            {id: 'school', name: '学校', emoji: '🏫', cost: 60000}
+        ];
+
+        // --- ゲームロジック (Functions) ---
+
+        // 緊急事態発生
+        function triggerEmergency() {
+            const availableNPCs = npcs.filter(n => gameState.unlocked.includes(n.location));
+            if (availableNPCs.length === 0) return;
+            
+            const npc = availableNPCs[Math.floor(Math.random() * availableNPCs.length)];
+            const type = emergencyTypes[Math.floor(Math.random() * emergencyTypes.length)];
+            
+            gameState.emergency = {npc, type, location: npc.location, phase: 'alert'};
+            gameState.compressions = 0;
+            gameState.scene = npc.location;
+            
+            // アラートの後にrender
+            setTimeout(() => {
+                alert(`🚨 緊急事態! ${npc.name}が倒れました!`);
+                render();
+            }, 50);
+        }
+
+        // 場所移動/アンロック
+        function goTo(locId) {
+            const loc = locations.find(l => l.id === locId);
+            if (!gameState.unlocked.includes(locId)) {
+                if (gameState.money >= loc.cost) {
+                    gameState.money -= loc.cost;
+                    gameState.unlocked.push(locId);
+                    alert(`${loc.emoji} ${loc.name}が使えるようになった!`);
+                } else {
+                    alert('お金が足りません!');
+                    return;
+                }
+            }
+            gameState.scene = locId;
+            render();
+        }
+
+        // AED設置
+        function installAED() {
+            if (gameState.installations.includes(gameState.scene)) {
+                alert('もう設置済みです!');
+                return;
+            }
+            if (gameState.money < 50000) {
+                alert('お金が足りません!');
+                return;
+            }
+            gameState.money -= 50000;
+            gameState.installations.push(gameState.scene);
+            alert('AEDを設置しました!');
+            render();
+        }
+
+        // CPR開始
+        function startCPR() {
+            if (gameState.emergency.type.needsCPR) {
+                gameState.emergency.phase = 'cpr';
+            } else {
+                succeedWithoutAED();
+            }
+            render();
+        }
+
+        // 胸骨圧迫
+        function compress() {
+            gameState.compressions++;
+            const newCount = gameState.compressions;
+            
+            if (newCount >= 30) {
+                if (gameState.emergency.type.needsAED) {
+                    gameState.emergency.phase = 'aed';
+                } else {
+                    succeedWithoutAED();
+                }
+            }
+            render();
+        }
+
+        // AED使用
+        function useAED() {
+            if (!gameState.emergency.type.needsAED) {
+                alert('❌ このケースではAEDは不要です!');
+                failEmergency();
+                return;
+            }
+            if (!gameState.installations.includes(gameState.emergency.location)) {
+                alert('❌ この場所にはAEDがありません!');
+                failEmergency();
+                return;
+            }
+            gameState.lives++;
+            gameState.money += 30000;
+            alert(`🎉 ${gameState.emergency.npc.name}を救いました! +30,000ベル`);
+            gameState.emergency = null;
+            render();
+        }
+
+        // AEDなしで成功
+        function succeedWithoutAED() {
+            gameState.lives++;
+            gameState.money += 20000;
+            alert(`✨ ${gameState.emergency.npc.name}が回復しました! +20,000ベル`);
+            gameState.emergency = null;
+            render();
+        }
+
+        // 救命失敗
+        function failEmergency() {
+            alert(`😢 ${gameState.emergency.npc.name}を救えませんでした...`);
+            gameState.emergency = null;
+            render();
+        }
+
+        // NPCと会話
+        function talkToNPC(npcId) {
+            const npc = npcs.find(n => n.id === npcId);
+            gameState.dialog = npc;
+            render();
+        }
+
+        // イントロ
+        function prevIntro() {
+            if (gameState.introPage > 0) gameState.introPage--;
+            render();
+        }
+
+        function nextIntro() {
+            if (gameState.introPage < introStory.length - 1) gameState.introPage++;
+            render();
+        }
+
+        function closeIntro() {
+            gameState.showIntro = false;
+            render();
+        }
+
+        function closeDialog() {
+            gameState.dialog = null;
+            render();
+        }
+
+        // --- レンダリング (Render) ---
+        function renderHeader() {
+            return `
+                <div class="bg-white rounded-2xl shadow-xl p-4 mb-4 border-4 border-yellow-300">
+                    <h1 class="text-2xl font-bold text-pink-600 mb-3">❤️ 救命の街</h1>
+                    <div class="grid grid-cols-3 gap-2 text-sm">
+                        <div class="bg-yellow-100 p-2 rounded text-center font-bold">💰 ${gameState.money.toLocaleString()}ベル</div>
+                        <div class="bg-pink-100 p-2 rounded text-center font-bold">❤️ 救命: ${gameState.lives}</div>
+                        <div class="bg-blue-100 p-2 rounded text-center font-bold">📅 ${gameState.day}日目</div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderLocationSelector() {
+            return `
+                <div class="bg-white rounded-2xl shadow-xl p-4 mb-4 border-4 border-green-300">
+                    <h2 class="text-lg font-bold mb-3">📍 場所を選ぶ</h2>
+                    <div class="grid grid-cols-3 gap-2">
+                        ${locations.map(loc => {
+                            const isUnlocked = gameState.unlocked.includes(loc.id);
+                            const isCurrent = loc.id === gameState.scene;
+                            return `
+                                <button
+                                    onclick="goTo('${loc.id}')"
+                                    class="p-3 rounded-xl shadow transition ${
+                                        isCurrent ? 'bg-blue-400 text-white scale-105' : 
+                                        isUnlocked ? 'bg-green-100 hover:bg-green-200' : 'bg-gray-200'
+                                    }"
+                                >
+                                    <div class="text-3xl">${loc.emoji}</div>
+                                    <div class="font-bold text-xs">${loc.name}</div>
+                                    ${!isUnlocked ? `<div class="text-xs">${loc.cost.toLocaleString()}ベル</div>` : ''}
+                                </button>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderCurrentScene() {
+            const currentLocation = locations.find(l => l.id === gameState.scene);
+            const npcsHere = npcs.filter(n => n.location === gameState.scene);
+            const hasAED = gameState.installations.includes(gameState.scene);
+
+            return `
+                <div class="bg-white rounded-2xl shadow-xl p-4 border-4 border-blue-300">
+                    <div class="text-center mb-4">
+                        <div class="text-6xl mb-2">${currentLocation.emoji}</div>
+                        <h2 class="text-2xl font-bold">${currentLocation.name}</h2>
+                    </div>
+                    <div class="grid grid-cols-3 gap-3 mb-4">
+                        ${npcsHere.map(npc => `
+                            <button
+                                onclick="talkToNPC(${npc.id})"
+                                class="bg-yellow-100 p-3 rounded-xl border-2 border-yellow-300 hover:scale-105 transition"
+                            >
+                                <div class="text-4xl mb-1">${npc.emoji}</div>
+                                <div class="font-bold text-sm">${npc.name}</div>
+                            </button>
+                        `).join('')}
+                    </div>
+                    <button
+                        onclick="installAED()"
+                        ${hasAED ? 'disabled' : ''}
+                        class="w-full py-3 rounded-xl font-bold shadow-lg ${
+                            hasAED ? 'bg-gray-300 text-gray-500' : 'bg-gradient-to-r from-red-400 to-pink-500 text-white'
+                        }"
+                    >
+                        ${hasAED ? '❤️ AED設置済み' : '❤️ AEDを設置 (50,000ベル)'}
+                    </button>
+                </div>
+            `;
+        }
+
+        function renderDialog() {
+            const d = gameState.dialog;
+            if (!d) return '';
+            
+            return `
+                <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4" onclick="closeDialog()">
+                    <div class="bg-white rounded-2xl shadow-2xl p-6 max-w-md w-full border-4 border-purple-300" onclick="event.stopPropagation()">
+                        <div class="text-center mb-4">
+                            <div class="text-6xl mb-2">${d.emoji}</div>
+                            <h3 class="text-xl font-bold text-purple-700">${d.name}</h3>
+                        </div>
+                        <div class="bg-purple-50 p-4 rounded-xl mb-4 border-2 border-purple-200">
+                            <p class="text-center">${d.talk}</p>
+                        </div>
+                        <button onclick="closeDialog()" class="w-full py-3 bg-purple-500 text-white rounded-xl font-bold hover:bg-purple-600">
+                            またね! 👋
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderEmergency() {
+            const e = gameState.emergency;
+            if (!e) return '';
+            
+            return `
+                <div class="fixed inset-0 bg-black bg-opacity-80 flex items-center justify-center z-50 p-4">
+                    <div class="bg-white rounded-2xl shadow-2xl p-6 max-w-md w-full border-4 border-red-500">
+                        <div class="text-center mb-4">
+                            <div class="text-6xl mb-2">⚠️</div>
+                            <h2 class="text-2xl font-bold text-red-600 mb-2">🚨 緊急事態!</h2>
+                            <div class="text-5xl mb-2">${e.npc.emoji}</div>
+                            <p class="text-lg font-bold mb-2">${e.npc.name}が倒れました!</p>
+                            <div class="bg-yellow-100 border-2 border-yellow-400 rounded-lg p-3">
+                                <p class="font-bold">${e.type.emoji} ${e.type.name}</p>
+                                <p class="text-sm">${e.type.symptom}</p>
+                            </div>
+                        </div>
+
+                        ${e.phase === 'alert' ? `
+                            <button onclick="startCPR()" class="w-full py-4 bg-red-500 text-white text-xl font-bold rounded-xl hover:bg-red-600">
+                                ${e.type.needsCPR ? '💓 胸骨圧迫を開始!' : '🆘 処置を開始!'}
+                            </button>
+                        ` : ''}
+
+                        ${e.phase === 'cpr' ? `
+                            <div>
+                                <div class="mb-4">
+                                    <p class="text-center font-bold mb-2">強く早く30回押してください!</p>
+                                    <div class="text-4xl font-bold text-center text-blue-600 mb-2">${gameState.compressions} / 30</div>
+                                    <div class="w-full bg-gray-200 rounded-full h-4">
+                                        <div class="bg-blue-500 h-4 rounded-full" style="width: ${((gameState.compressions)/30)*100}%"></div>
+                                    </div>
+                                </div>
+                                <button onclick="compress()" class="w-full py-8 bg-blue-500 text-white text-2xl font-bold rounded-xl hover:bg-blue-600">
+                                    👐 圧迫!
+                                </button>
+                            </div>
+                        ` : ''}
+
+                        ${e.phase === 'aed' ? `
+                            <div>
+                                <div class="mb-4">
+                                    <p class="text-center font-bold mb-2">AEDを使用してください!</p>
+                                    ${!gameState.installations.includes(e.location) ? `
+                                        <p class="text-red-600 text-center mb-2">⚠️ この場所にAEDがありません!</p>
+                                    ` : ''}
+                                </div>
+                                <button onclick="useAED()" class="w-full py-8 bg-green-500 text-white text-2xl font-bold rounded-xl hover:bg-green-600">
+                                    ⚡ AED使用!
+                                </button>
+                            </div>
+                        ` : ''}
+                        
+                    </div>
+                </div>
+            `;
+        }
+        
+        function renderIntro() {
+            const page = introStory[gameState.introPage];
+            return `
+                <div class="fixed inset-0 bg-black bg-opacity-90 flex items-center justify-center z-50 p-3">
+                    <div class="bg-white rounded-3xl shadow-2xl p-4 sm:p-8 max-w-2xl w-full border-4 border-yellow-400 max-h-screen overflow-y-auto">
+                        <div class="bg-gradient-to-r ${page.bgColor} p-4 sm:p-6 rounded-2xl mb-4">
+                            <div class="text-6xl sm:text-8xl text-center mb-3">${page.emoji}</div>
+                            <h2 class="text-2xl sm:text-3xl font-bold text-white text-center mb-3">${page.title}</h2>
+                            <p class="text-white text-base sm:text-lg text-center leading-relaxed">${page.text}</p>
+                        </div>
+                        <div class="flex items-center justify-center gap-2 mb-4">
+                            ${introStory.map((_, i) => `
+                                <div class="w-2 h-2 sm:w-3 sm:h-3 rounded-full transition-all ${
+                                    i === gameState.introPage ? 'bg-blue-500 w-6 sm:w-8' : 'bg-gray-300'
+                                }"></div>
+                            `).join('')}
+                        </div>
+                        <div class="flex gap-2">
+                            ${gameState.introPage > 0 ? `
+                                <button onclick="prevIntro()" class="flex-1 py-3 bg-gray-400 text-white text-lg font-bold rounded-xl hover:bg-gray-500">
+                                    ← 戻る
+                                </button>
+                            ` : ''}
+                            ${gameState.introPage < introStory.length - 1 ? `
+                                <button onclick="nextIntro()" class="flex-1 py-3 bg-blue-500 text-white text-lg font-bold rounded-xl hover:bg-blue-600">
+                                    次へ →
+                                </button>
+                            ` : `
+                                <button onclick="closeIntro()" class="flex-1 py-3 bg-gradient-to-r from-green-500 to-blue-500 text-white text-lg font-bold rounded-xl hover:from-green-600 hover:to-blue-600 animate-pulse">
+                                    ゲームスタート! 🎮
+                                </button>
+                            `}
+                        </div>
+                        <button onclick="closeIntro()" class="w-full mt-2 py-2 text-gray-500 text-sm hover:text-gray-700">
+                            スキップ
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function render() {
+            const app = document.getElementById('app');
+            
+            let htmlContent = `
+                <div class="min-h-screen bg-gradient-to-b from-sky-200 to-green-100 p-4">
+                    <div class="max-w-4xl mx-auto">
+                        ${renderHeader()}
+                        ${renderLocationSelector()}
+                        ${renderCurrentScene()}
+                    </div>
+                    ${gameState.dialog ? renderDialog() : ''}
+                    ${gameState.emergency ? renderEmergency() : ''}
+                    ${gameState.showIntro ? renderIntro() : ''}
+                </div>
+            `;
+
+            app.innerHTML = htmlContent;
+        }
+
+        // --- ゲーム初期化とループ ---
+        
+        // 毎日の処理を行うゲームループ
+        setInterval(() => {
+            // イントロや緊急事態が発生していない場合のみ日を進める
+            if (!gameState.showIntro && !gameState.emergency && !gameState.dialog) {
+                gameState.day++;
+                // 建物からの収入シミュレーション (ここでは設置数に応じて収入)
+                gameState.money += 1000 * gameState.installations.length; 
+                
+                // 緊急事態判定 (10秒ごと、30%の確率、AED設置が1つ以上ある場合)
+                if (Math.random() < 0.3 && gameState.installations.length > 0) {
+                    triggerEmergency();
+                }
+
+                render();
+            }
+        }, 10000); // 10秒ごとに1日(フェーズ)が進む
+
+        // 初回レンダリング
+        render();
+    </script>
+</body>
+</html>
